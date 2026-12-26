@@ -1,23 +1,107 @@
 # AI image generation pipeline
 
-Build the composition in JSON, render a **model PNG**, then pair that PNG with a separate style reference for a painting pass. Rendering and painter previews run offline on the CPU. Live painting uses the OpenAI API.
+Define the scene in JSON, render it with a fixed camera, then paint it using a reference image. Refine any saved PNG without overwriting earlier work.
 
-| [Coast · pixel coordinates](examples/coast.json) | [Harbor · orthographic camera](examples/harbor.json) |
-| --- | --- |
-| ![Mountains and a sailboat](examples/coast.png) | ![Lighthouse and pier](examples/harbor.png) |
+## One harbor, two styles
 
-## Render with Docker
+| Model from [harbor.json](examples/harbor.json) | American traditional ink | Starry Night oils |
+| --- | --- | --- |
+| ![Flat color model of a lighthouse and pier](examples/harbor.png) | ![Red lighthouse with bold ink outlines](examples/results/harbor-ink.png) | ![Harbor painted in curling blue brushstrokes](examples/results/harbor-starry.png) |
 
-Docker with Linux containers is the only host dependency. The image includes Python and all rendering dependencies. Build from the repository root on Windows (PowerShell), macOS or Linux (Bash or Zsh).
+Docker rendered the model. The painted examples were made with ChatGPT image generation. The Starry Night painting and refinement used the exact prompts from Docker dry runs. The live API calls were not tested for this walkthrough. Expect variation between generations.
+
+## Walkthrough from JSON to a finished image
+
+### 1. Build once
+
+Use Docker with Linux containers on Windows, macOS or Linux. Start Docker Desktop or Docker Engine. From PowerShell, Bash or Zsh, clone this private repository with an authorized Git account. If you already have a checkout, run only the build command from its root.
 
 ```sh
+git clone https://github.com/sethblack/ai-image-gen-pipeline.git
+cd ai-image-gen-pipeline
 docker build -t ai-image-gen-pipeline .
-docker run --rm -v "${PWD}:/work" ai-image-gen-pipeline examples/harbor.json output/harbor.png
 ```
 
-Open `output/harbor.png` on the host. The container runs as UID 1000. On Linux, add `--user "$(id -u):$(id -g)"` after `--rm` to write as your own account if needed. Run `docker run --rm ai-image-gen-pipeline` for help.
+The image includes Python and its dependencies. The commands mount the current folder at `/work`. On Linux, add `--user "$(id -u):$(id -g)"` after `--rm` if the default container user (UID 1000) cannot write to your directory. Use `docker run --rm ai-image-gen-pipeline` for help.
 
-### Use from another project
+### 2. Render the harbor offline
+
+[The scene](examples/harbor.json) defines an orthographic camera, reusable blocks, a lighthouse and a pier. Change geometry or framing here before spending money on painting.
+
+```sh
+docker run --rm --network none -v "${PWD}:/work" ai-image-gen-pipeline render examples/harbor.json output/harbor-model.png
+```
+
+Open `output/harbor-model.png`. The companion `output/harbor-model.png.json` is a renderable scene snapshot. Commands below assume a fresh output folder. **If a command prints a versioned path, use that exact path as the next input.**
+
+### 3. Pair the model with a style
+
+| Image 1 controls composition | Image 2 guides brushwork and color |
+| --- | --- |
+| ![Harbor model](examples/harbor.png) | ![Vincent van Gogh, The Starry Night](styles/starry-night.jpg) |
+
+The [reference JPEG](styles/starry-night.jpg) and [optional directions](styles/starry-night.txt) travel with this repository. The directions apply the reference's paint texture to the harbor while keeping its village and cypress out of the scene. The renderer has no built-in styles.
+
+Inspect the exact prompt, input fingerprints, requested dimensions and proposed filename without an API key. This command writes no files and makes no network requests.
+
+```sh
+docker run --rm --network none -v "${PWD}:/work:ro" ai-image-gen-pipeline paint output/harbor-model.png output/harbor-starry.png --reference styles/starry-night.jpg --rules styles/starry-night.txt --dry-run
+```
+
+### 4. Paint
+
+Live painting and refinement send the selected images and prompt to OpenAI and incur API charges. To configure an [API key](https://platform.openai.com/api-keys) for the current shell, use a secret manager or one of these hidden prompts. Skip this step if `OPENAI_API_KEY` is already set.
+
+**PowerShell**
+
+```powershell
+$env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new("", (Read-Host "OpenAI API key" -AsSecureString)).Password
+```
+
+**Bash or Zsh**
+
+```sh
+printf 'OpenAI API key: '
+read -rs OPENAI_API_KEY
+export OPENAI_API_KEY
+printf '\n'
+```
+
+Pass only the variable name to Docker. Run this from the same shell.
+
+```sh
+docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline paint output/harbor-model.png output/harbor-starry.png --reference styles/starry-night.jpg --rules styles/starry-night.txt
+```
+
+### 5. Refine the roof
+
+Use the painted PNG as both input and requested output. The first painting stays in place. The new version becomes `output/harbor-starry-v2.png` if that name is free.
+
+```sh
+docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline refine output/harbor-starry.png output/harbor-starry.png --instructions "Repaint only the red roof in deep cobalt blue with pale turquoise highlights. Keep the yellow lantern, harbor and swirling background unchanged."
+```
+
+| First painting | Refined painting |
+| --- | --- |
+| ![Original red roof](examples/results/harbor-starry.png) | ![Cobalt roof with turquoise highlights](examples/results/harbor-refined.png) |
+
+The two versions keep the same general composition. Look closely at the background to see how brushstrokes can shift during a targeted edit. To preview this step offline, use the included first painting.
+
+```sh
+docker run --rm --network none -v "${PWD}:/work:ro" ai-image-gen-pipeline refine examples/results/harbor-starry.png output/harbor-starry.png --instructions "Repaint only the red roof in deep cobalt blue with pale turquoise highlights. Keep the yellow lantern, harbor and swirling background unchanged." --dry-run
+```
+
+### 6. Try another style on the same model
+
+To try the ink treatment, put your own ink reference at `styles/ink.png`. The original flower reference is local to its owner. Reuse the model from step 2 to keep the oil painting's brushwork out of the new branch.
+
+```sh
+docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline paint output/harbor-model.png output/harbor-ink.png --reference styles/ink.png --rules styles/american-traditional.txt
+```
+
+Remove the key from your session when finished with `Remove-Item Env:OPENAI_API_KEY` in PowerShell or `unset OPENAI_API_KEY` in Bash and Zsh.
+
+## Use from another project
 
 After building once, change to any project directory containing your scene. For example, from the books directory with a scene at `scenes/cover.json`, run
 
@@ -75,7 +159,11 @@ Live paint and refine send the input images and prompt to the [OpenAI image edit
 
 The default engine is `gpt-image-2.6-flare` at medium quality. Use `--quality low` for drafts or try `--engine gpt-image-2.6-sunburst --quality high` for detail. The painter requests a canvas near one megapixel with the closest practical aspect ratio between 1:3 and 3:1.
 
-## Start in 2D
+## Scene format
+
+See the [2D coast scene](examples/coast.json) and [its render](examples/coast.png) for a pixel-coordinate example.
+
+### Start in 2D
 
 ```json
 {
