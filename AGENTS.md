@@ -4,7 +4,7 @@
 
 - Keep the model pass deterministic, local and usable from another working directory. Use the Docker CLI documented in README.md for every render.
 - Keep scene interpretation, references and transforms in `src/render.py`. Camera math, clipping, triangulation, depth and sampling belong in `src/raster.py`.
-- Keep style references, provider calls and credentials out of the renderer. The painter in `src/paint.py` takes the saved model PNG first and the style image second. Keep `--dry-run` offline. Use mocked responses in tests and never bake keys into images.
+- Keep style references, provider calls and credentials out of the renderer. The painter in `src/paint.py` takes the selected PNG first and the user reference second. Refine can operate without a reference. Never hardcode a style, subject or palette. Route every output through `src/revisions.py` to preserve prior PNGs and recipes. Keep `--dry-run` offline. Use mocked responses in tests and never bake keys into images.
 - Keep project-specific scenes and style assets in their owning projects. Use small original fixtures here.
 
 ## Making changes

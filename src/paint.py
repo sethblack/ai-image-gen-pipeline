@@ -1,10 +1,11 @@
-"""Paint a fixed composition using a second image as a style reference."""
+"""Paint or refine a saved image with user-supplied directions."""
 
 import argparse
 import base64
+import hashlib
 import json
 import os
-import tempfile
+
 from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
@@ -12,14 +13,21 @@ from urllib.request import Request, urlopen
 
 from PIL import Image, ImageOps
 
+from .revisions import revisions, save_revision
+
 ENDPOINT = "https://api.openai.com/v1/images/edits"
-PROMPT = """Repaint image 1 as a finished illustration.
-Image 1 controls the subject, object count, silhouettes, placement, proportions,
-overlaps, camera angle, framing and negative space. Preserve those exactly.
-Image 2 controls the artistic medium, line work, palette, texture and shading.
-Ignore the scene, objects, lettering and composition in image 2.
-Keep every edge of the original framing. Avoid new objects, borders, labels,
-signatures or watermarks. Return a single painting filling the canvas."""
+PAINT = """Repaint image 1 as a finished illustration. Preserve the subject, count,
+silhouettes, proportions, placement, camera, framing and negative space.
+Avoid adding unrelated elements, lettering or watermarks."""
+REFINE = """Make a targeted edit to image 1. Change only what the directions request.
+Preserve all other details, framing, shapes, colors, linework and background."""
+REFERENCE = """Use image 2 only as artistic guidance for medium, lines, texture and
+color. Do not import its subjects, text or layout."""
+PALETTES = {
+    "adapt": "Additional hues are welcome when they suit the subject and match the "
+             "palette's saturation, contrast, temperature and balance of accents.",
+    "match": "Restrict the painting to the existing palette. Avoid introducing new hues.",
+}
 
 
 def canvas(width, height):
@@ -38,7 +46,8 @@ def canvas(width, height):
 
 
 def reference(path, formats):
-    with Image.open(path, formats=formats) as image:
+    raw = path.read_bytes()
+    with Image.open(BytesIO(raw), formats=formats) as image:
         if getattr(image, "is_animated", False):
             raise ValueError(f"expected a still image at {path}")
         # Upload only oriented pixels, without original metadata.
@@ -47,7 +56,8 @@ def reference(path, formats):
         buffer = BytesIO()
         pixels.save(buffer, "PNG")
         encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-        return pixels.size, {"image_url": "data:image/png;base64," + encoded}
+        info = dict(path=str(path), size=pixels.size, sha256=hashlib.sha256(raw).hexdigest())
+        return info, {"image_url": "data:image/png;base64," + encoded}
 
 
 def edit(payload, key):
@@ -76,53 +86,69 @@ def edit(payload, key):
 
 
 def paint(args):
-    if args.output.suffix.lower() != ".png":
-        raise ValueError("output must end in .png")
-    for source in (args.model, args.style, args.rules):
-        if source and source.resolve() == args.output.resolve():
-            raise ValueError("choose an output separate from all inputs")
-    if args.output.exists() and not args.force:
-        raise ValueError("output already exists, choose another name or use --force")
-    model_size, model = reference(args.model, ["PNG"])
-    style_size, style = reference(args.style, ["PNG", "JPEG", "WEBP"])
-    prompt = PROMPT
-    if args.rules:
-        rules = args.rules.read_text(encoding="utf-8-sig").strip()
-        if rules:
-            prompt += "\nAdditional painting directions, subject to the composition above:\n" + rules
-    settings = dict(model=args.engine, quality=args.quality, size=canvas(*model_size),
-                    output_format="png", store=False, prompt=prompt)
+    candidate, _ = next(revisions(args.output))
+    rules = args.rules.read_text(encoding="utf-8-sig").strip() if args.rules else ""
+    instructions = args.instructions.strip()
+    refining = args.stage == "refine"
+    if refining and not (instructions or rules):
+        raise ValueError("refine needs --instructions or a nonempty --rules file")
+
+    source, model = reference(args.model, ["PNG"])
+    images = [model]
+    inputs = {"source": source}
+    parts = [REFINE if refining else PAINT]
+    if args.reference:
+        inputs["reference"], style = reference(args.reference, ["PNG", "JPEG", "WEBP"])
+        images.append(style)
+        parts.append(REFERENCE)
+    if not refining or args.palette:
+        parts.append(PALETTES[args.palette or "adapt"])
+    if rules:
+        parts.append("Style directions:\n" + rules)
+    if instructions:
+        parts.append("Specific directions for this pass:\n" + instructions)
+    settings = dict(
+        model=args.engine, quality=args.quality, size=canvas(*source["size"]),
+        output_format="png", store=False, prompt="\n\n".join(parts),
+    )
+    recipe = dict(settings, stage=args.stage, inputs=inputs)
     if args.dry_run:
-        print(json.dumps(dict(settings, composition=str(args.model), model_size=model_size,
-                              style=str(args.style), style_size=style_size,
-                              output=str(args.output)), indent=2, ensure_ascii=False))
+        print(json.dumps(dict(recipe, output=str(candidate)), indent=2, ensure_ascii=False))
         return
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         raise ValueError("pass -e OPENAI_API_KEY to Docker or use --dry-run")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    # Verify write access before billing and keep the prior painting on failure.
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
-        temp = Path(directory) / "painting.png"
-        result = edit(dict(settings, images=[model, style]), key)
-        result.save(temp)
-        if args.output.exists() and not args.force:
-            raise ValueError("output appeared during generation, refusing to overwrite")
-        temp.replace(args.output)
-    print(args.output)
+    if not os.access(args.output.parent, os.W_OK):
+        raise ValueError("output directory is not writable")
+    result = edit(dict(settings, images=images), key)
+    print(save_revision(args.output, result, recipe))
 
 
-def main():
-    parser = argparse.ArgumentParser(prog="ai-image-gen-pipeline paint", description=__doc__)
-    parser.add_argument("model", type=Path, help="composition PNG")
-    parser.add_argument("style", type=Path, help="style PNG, JPEG or WebP")
-    parser.add_argument("output", type=Path, help="destination PNG")
-    parser.add_argument("--rules", type=Path, help="UTF-8 painting directions")
+def main(stage="paint"):
+    parser = argparse.ArgumentParser(prog=f"ai-image-gen-pipeline {stage}")
+    parser.set_defaults(stage=stage)
+    parser.add_argument("model", type=Path, help="model or prior painting PNG")
+    if stage == "paint":
+        parser.add_argument("style", nargs="?", type=Path, help="alternative to --reference")
+    parser.add_argument("output", type=Path, help="PNG path, automatically versioned")
+    parser.add_argument("--reference", type=Path, help="your own PNG, JPEG or WebP")
+    parser.add_argument("--palette", choices=PALETTES, help="paint defaults to adapt")
+    parser.add_argument("--instructions", default="", help="directions for this pass")
+    parser.add_argument("--rules", type=Path, help="optional UTF-8 style directions")
     parser.add_argument("--engine", default="gpt-image-2.6-flare")
     parser.add_argument("--quality", choices=["low", "medium", "high"], default="medium")
-    parser.add_argument("--dry-run", action="store_true", help="inspect locally without uploading")
-    parser.add_argument("--force", action="store_true", help="replace an existing painting")
+    parser.add_argument("--dry-run", action="store_true", help="preview without uploading")
+    args = parser.parse_intermixed_args()
+    if stage == "paint":
+        if bool(args.style) == bool(args.reference):
+            parser.error("supply one style image using --reference or the positional style")
+        args.reference = args.reference or args.style
     try:
-        paint(parser.parse_args())
+        paint(args)
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

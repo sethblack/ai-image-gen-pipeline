@@ -71,16 +71,60 @@ class PainterTests(unittest.TestCase):
         with Image.open(self.output) as result:
             self.assertEqual(result.getpixel((0, 0)), (255, 0, 0))
 
+    def test_new_reference_and_palette(self):
+        other = self.style.with_suffix(".webp")
+        Image.new("RGB", (42, 16), "orange").save(other)
+        argv = ["paint", str(self.model), str(self.output), "--reference", str(other),
+                "--dry-run"]
+        with patch("sys.argv", argv), redirect_stdout(StringIO()) as out:
+            main()
+        preview = json.loads(out.getvalue())
+        self.assertEqual(preview["inputs"]["reference"]["size"], [42, 16])
+        self.assertIn("Additional hues", preview["prompt"])
+        self.assertNotIn("ink", preview["prompt"])
+        self.assertNotIn("flower", preview["prompt"])
+        strict = json.loads(self.invoke("--dry-run", "--palette", "match"))
+        self.assertIn("Restrict", strict["prompt"])
+        self.assertNotEqual(strict["inputs"]["reference"], preview["inputs"]["reference"])
+
+    def test_refine_with_reference(self):
+        argv = ["refine", str(self.model), "--reference", str(self.style),
+                str(self.output), "--instructions", "Only adjust line weight", "--dry-run"]
+        with patch("sys.argv", argv), redirect_stdout(StringIO()) as out:
+            main("refine")
+        preview = json.loads(out.getvalue())
+        self.assertEqual(preview["inputs"]["reference"]["path"], str(self.style))
+        self.assertIn("Only adjust line weight", preview["prompt"])
+        self.assertNotIn("Additional hues", preview["prompt"])
+
+    def test_refine_same_path(self):
+        original = self.model.read_bytes()
+        encoded = base64.b64encode(original).decode()
+        self.api.return_value = BytesIO(json.dumps({"data": [{"b64_json": encoded}]}).encode())
+        argv = ["refine", str(self.model), str(self.model), "--instructions", "Blue sky"]
+        with patch("sys.argv", argv), redirect_stdout(StringIO()) as out:
+            main("refine")
+        new = self.model.with_name("model-v2.png")
+        self.assertEqual(out.getvalue().strip(), str(new))
+        self.assertTrue(new.exists())
+        self.assertEqual(self.model.read_bytes(), original)
+        recipe = new.with_suffix(".png.json").read_text()
+        self.assertNotIn("test-secret", recipe)
+        self.assertNotIn("base64", recipe)
+        self.assertIn("Blue sky", recipe)
+        body = json.loads(self.api.call_args.args[0].data)
+        self.assertEqual(len(body["images"]), 1)
+        self.assertNotIn("image 2", body["prompt"])
+
     def test_protect_files(self):
-        self.output = self.model
-        self.fails("separate", "--force")
         self.output = self.model.with_name("old.png")
         self.output.write_bytes(b"previous")
-        self.fails("already exists")
-        self.api.assert_not_called()
+        preview = json.loads(self.invoke("--dry-run"))
+        self.assertTrue(preview["output"].endswith("old-v2.png"))
         self.api.return_value = BytesIO(b'{"data":[]}')
-        self.fails("no usable PNG", "--force")
+        self.fails("no usable PNG")
         self.assertEqual(self.output.read_bytes(), b"previous")
+        self.assertFalse(self.output.with_name("old-v2.png").exists())
 
     def test_api_error(self):
         self.api.side_effect = HTTPError("url", 401, "test-secret", {}, BytesIO(b"{}"))

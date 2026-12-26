@@ -25,42 +25,55 @@ After building once, change to any project directory containing your scene. For 
 docker run --rm -v "${PWD}:/work" ai-image-gen-pipeline scenes/cover.json output/cover.model.png
 ```
 
-The mount makes the current directory available as `/work`. Both paths are relative to that directory. The renderer creates missing output directories and replaces an existing output PNG. Mount only a directory you intend to give the renderer read and write access to.
+The mount makes the current directory available as `/work`. Both paths are relative to that directory. Each command creates missing output directories and prints the new PNG path. Mount only a directory you intend to give the renderer read and write access to.
 
 Keep the JSON and style reference in the project that owns them. To compare styles, reuse the same model PNG. To compare compositions, change the JSON and hold the style reference fixed.
 
 Rebuild after changing the renderer or dependency pins. Editing scene files requires no rebuild. On another machine, clone this repository and run the same build command to target its native architecture.
 
-## Paint the model
+## Paint with your own reference
 
-The first image supplies the composition. The second supplies the palette, texture, line work and shading. Edit [paint.txt](examples/paint.txt) or use your own UTF-8 directions to refine the finish independently. The painter reads the saved PNG, so iterating on style never reruns the renderer.
+Place your own still PNG, JPEG or WebP anywhere in the mounted project. Supply its path at runtime with `--reference`. The model PNG controls composition and the reference guides medium, color, linework and shading. No reference or preset is bundled in the Docker image.
 
-Try the included harbor model and coast style reference offline. This checks the inputs and prints the prompt and settings. It creates no output file.
-
-```sh
-docker run --rm --network none -v "${PWD}:/work:ro" ai-image-gen-pipeline paint examples/harbor.png examples/coast.png output/harbor-v1.png --rules examples/paint.txt --dry-run
-```
-
-For a live painting, set `OPENAI_API_KEY` in your host environment through your secret manager. Pass only its name to Docker. This command sends both images and the prompt to the [OpenAI image edits API](https://developers.openai.com/api/reference/resources/images/methods/edit) and incurs API charges. The painter sets `store: false` to disable saving the edit for follow-up requests.
+Try an offline preview with two included examples. It validates the files and prints the prompt, inputs and proposed destination without uploading or writing anything.
 
 ```sh
-docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline paint examples/harbor.png examples/coast.png output/harbor-v1.png --rules examples/paint.txt
+docker run --rm --network none -v "${PWD}:/work:ro" ai-image-gen-pipeline paint examples/harbor.png output/art.png --reference examples/coast.png --dry-run
 ```
 
-- Supply a PNG model and a still PNG, JPEG or WebP style reference. The painter applies image orientation and strips metadata before upload.
-- `--rules` is optional. Changing the rules file or either image requires no rebuild.
-- The default engine is `gpt-image-2.6-flare` at medium quality. Use `--quality low` for drafts or try `--engine gpt-image-2.6-sunburst --quality high` for detail.
-- The painter requests a canvas near one megapixel with the closest practical aspect ratio. Supported model ratios range from 1:3 to 3:1. Check the requested dimensions with `--dry-run`. Generative edits can shift geometry, so compare the result with the model.
-- Use a new output name for each iteration. `--force` allows replacing an existing painting after a successful edit. Failed requests are never retried automatically.
-- The original two-path render command still works. You can also use `render scene.json output/model.png` after the image name.
-
-### American traditional lines and colors
-
-[American traditional rules](styles/american-traditional.txt) specify heavy rounded ink lines and flat red, green and yellow fills. The reference PNG stays local. On another machine, place your copy at `styles/american-traditional-flower.png`. Run this from the pipeline directory to inspect the pairing.
+For live use, set `OPENAI_API_KEY` in the host environment. From a project with `model.png` and `references/my-style.jpg`, run
 
 ```sh
-docker run --rm --network none -v "${PWD}:/work:ro" ai-image-gen-pipeline paint examples/harbor.png styles/american-traditional-flower.png output/harbor-ink.png --rules styles/american-traditional.txt --dry-run
+docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline paint model.png output/art.png --reference references/my-style.jpg
 ```
+
+- `--palette adapt` is the default for paint. New hues may suit the subject while keeping the reference's saturation, contrast, temperature and accent balance. Use `--palette match` to request only the reference palette. These are prompt instructions, so exact colors and geometry can vary.
+- `--rules path/to/style.txt` adds optional reusable directions. [Broad ink outlines](styles/american-traditional.txt) are one example. No file is read automatically. Use `--instructions "Keep the sky pale"` for one pass.
+- The earlier `paint MODEL STYLE OUTPUT` syntax still works. Changing inputs requires no rebuild.
+
+## Refine any revision
+
+Give `refine` any saved PNG and a specific edit. Omit the reference to preserve the current style, or provide one for the requested change. The default asks to preserve everything else. Use `--instructions`, a nonempty `--rules` file, or both.
+
+```sh
+docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline refine output/art.png output/art.png --instructions "Change only the water to deep turquoise. Keep the ink edges intact."
+docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline refine output/art.png output/art.png --reference references/ink.png --instructions "Use the reference only for the outlines."
+```
+
+Both commands branch from the first painting. Starting with only `art.png`, the results are `art-v2.png` and `art-v3.png`. To build on the water change instead, select `output/art-v2.png` as the input. The original stays untouched.
+
+### Revision history
+
+All three commands use the first available filename and protect existing outputs. The overwrite flag has been removed. Each PNG gets a neighboring `.png.json` file.
+
+- **Render** saves the scene as it was rendered. Copy and edit that snapshot to branch from an earlier layout, or pass it straight to `render` to reproduce the model.
+- **Paint and refine** save the full prompt, request settings, source paths, dimensions and SHA-256 fingerprints. Keep original reference files available. The recipe contains no image bytes or credentials. Treat prompts and paths as private. Generative results can differ between calls.
+
+### Provider and cost
+
+Live paint and refine send the input images and prompt to the [OpenAI image edits API](https://developers.openai.com/api/reference/resources/images/methods/edit) and incur charges. The painter strips image metadata, sets `store: false` and does not automatically retry failed requests. Both commands support `--dry-run` without a key.
+
+The default engine is `gpt-image-2.6-flare` at medium quality. Use `--quality low` for drafts or try `--engine gpt-image-2.6-sunburst --quality high` for detail. The painter requests a canvas near one megapixel with the closest practical aspect ratio between 1:3 and 3:1.
 
 ## Start in 2D
 

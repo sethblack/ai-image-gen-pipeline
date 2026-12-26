@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .revisions import save_revision
 from .raster import Raster, check, color, integer, number, vector
 
 
@@ -138,15 +139,10 @@ def main():
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     try:
-        check(args.output.suffix.lower() == ".png", "output must end in .png")
-        check(
-            args.scene.resolve() != args.output.resolve(),
-            "choose a separate output file",
-        )
+        scene = json.loads(args.scene.read_text(encoding="utf-8-sig"))
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            image = render(json.loads(args.scene.read_text(encoding="utf-8-sig")))
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        image.save(args.output)
+            image = render(scene)
+        print(save_revision(args.output, image, scene))
     except (
         OSError,
         ValueError,
