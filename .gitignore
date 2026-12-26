@@ -6,3 +6,4 @@ output/
 .env
 .env.*
 styles/*.png
+!styles/american-traditional-flower.png
