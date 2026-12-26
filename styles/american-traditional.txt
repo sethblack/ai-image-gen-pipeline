@@ -1,0 +1,7 @@
+Borrow only the ink and color treatment from image 2. Keep the subject and all geometry from image 1. Do not introduce flowers, petals, leaves or other decorative motifs unless already present in image 1.
+
+Draw each major silhouette in a heavy, continuous near-black ink line (#010101). Follow the shape with a slight hand-drawn wobble, soft corners and rounded stroke ends. Keep the weight fairly even. Use the reference line weight relative to each subject, leaving small openings clear. Where two shapes meet, share a single black edge. Use a few slightly thinner interior strokes to describe folds or changes of plane. Let the flat color carry the rest.
+
+Use opaque, solid fills. Make vermilion red (#D1241D) the dominant color, vivid green (#21F003) the secondary color, and golden yellow (#FBDC24) a small focal accent. Reserve pure white (#FFFFFF) for open space and separation. Keep dark masses in the same ink black. Preserve the relative visual importance of the shapes in image 1.
+
+Separate adjacent colors with ink. Keep color fields clean and uniform up to the stroke. Omit gradients, blended shadows, shine, hatching, grain and distressed textures. Preserve the model's background layout. Ignore the reference's sticker edge and transparent cutout.

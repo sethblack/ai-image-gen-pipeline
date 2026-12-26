@@ -54,6 +54,14 @@ docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline paint 
 - Use a new output name for each iteration. `--force` allows replacing an existing painting after a successful edit. Failed requests are never retried automatically.
 - The original two-path render command still works. You can also use `render scene.json output/model.png` after the image name.
 
+### American traditional lines and colors
+
+[American traditional rules](styles/american-traditional.txt) specify heavy rounded ink lines and flat red, green and yellow fills. The reference PNG stays local. On another machine, place your copy at `styles/american-traditional-flower.png`. Run this from the pipeline directory to inspect the pairing.
+
+```sh
+docker run --rm --network none -v "${PWD}:/work:ro" ai-image-gen-pipeline paint examples/harbor.png styles/american-traditional-flower.png output/harbor-ink.png --rules styles/american-traditional.txt --dry-run
+```
+
 ## Start in 2D
 
 ```json
