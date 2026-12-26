@@ -6,28 +6,30 @@ Build the composition in JSON, render a **model PNG**, then pair that PNG with a
 | --- | --- |
 | ![Mountains and a sailboat](examples/coast.png) | ![Lighthouse and pier](examples/harbor.png) |
 
-## Render a scene
+## Render with Docker
 
-Use Python 3.13. From the repository root in PowerShell, run the following.
+Docker with Linux containers is the only host dependency. The image includes Python and all rendering dependencies. Build from the repository root on Windows (PowerShell), macOS or Linux (Bash or Zsh).
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe render.py examples/harbor.json output/harbor.png
+```sh
+docker build -t ai-image-gen-pipeline .
+docker run --rm -v "${PWD}:/work" ai-image-gen-pipeline examples/harbor.json output/harbor.png
 ```
 
-On macOS or Linux use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe` after creating the environment.
+Open `output/harbor.png` on the host. The container runs as UID 1000. On Linux, add `--user "$(id -u):$(id -g)"` after `--rm` to write as your own account if needed. Run `docker run --rm ai-image-gen-pipeline` for help.
 
-From a different project, such as the books directory, use the existing environment. Both input and output paths resolve from your current directory. The renderer creates missing output directories and replaces an existing output PNG.
+### Use from another project
 
-```powershell
-$pipeline = "$HOME/Programming/ai-image-gen-pipeline"
-& "$pipeline/.venv/Scripts/python.exe" "$pipeline/render.py" "$pipeline/examples/harbor.json" ./output/harbor.model.png
+After building once, change to any project directory containing your scene. For example, from the books directory with a scene at `scenes/cover.json`, run
+
+```sh
+docker run --rm -v "${PWD}:/work" ai-image-gen-pipeline scenes/cover.json output/cover.model.png
 ```
 
-Replace the example path with your book's scene file. Keep the JSON and style reference with that project. To compare styles, reuse the same model PNG. To compare compositions, change the JSON and hold the style reference fixed.
+The mount makes the current directory available as `/work`. Both paths are relative to that directory. The renderer creates missing output directories and replaces an existing output PNG. Mount only a directory you intend to give the renderer read and write access to.
 
-Python callers can import `render` from `render.py` and call `render(scene_dict)` to get a Pillow RGB image.
+Keep the JSON and style reference in the project that owns them. To compare styles, reuse the same model PNG. To compare compositions, change the JSON and hold the style reference fixed.
+
+Rebuild after changing the renderer or dependency pins. Editing scene files requires no rebuild. On another machine, clone this repository and run the same build command to target its native architecture.
 
 ## Start in 2D
 
@@ -90,4 +92,10 @@ Use simple polygon boundaries without holes or self-intersections. Split warped 
 
 ## Verify
 
-Run `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Tests include pixel comparisons against the example PNGs. Render drafts to the ignored `output/` directory.
+Build the image first, then run the tests from the repository root. The read-only mount supplies the tests and reference images. The renderer comes from the image.
+
+```sh
+docker run --rm -v "${PWD}:/work:ro" --entrypoint python ai-image-gen-pipeline -P -m unittest discover -s tests -v
+```
+
+Tests include pixel comparisons against the example PNGs. Render drafts to the ignored `output/` directory.

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from render import render
+from src.render import render
 
 RED = (255, 0, 0)
 WHITE = (255, 255, 255)

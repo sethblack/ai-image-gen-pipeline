@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from raster import Raster, check, color, integer, number, vector
+from .raster import Raster, check, color, integer, number, vector
 
 
 def fields(obj, allowed):
