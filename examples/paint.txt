@@ -1,0 +1,2 @@
+Use dry brush texture in the shadows and restrained highlights on sunlit surfaces.
+Keep large shapes legible at thumbnail size. Leave the background quiet.

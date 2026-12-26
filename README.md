@@ -1,6 +1,6 @@
 # AI image generation pipeline
 
-Build the composition in JSON, render a **model PNG**, then pair that PNG with a separate style reference for a painting pass. This repository currently implements the model pass. It runs on the CPU without a display, GPU, API key, or network access after installation.
+Build the composition in JSON, render a **model PNG**, then pair that PNG with a separate style reference for a painting pass. Rendering and painter previews run offline on the CPU. Live painting uses the OpenAI API.
 
 | [Coast · pixel coordinates](examples/coast.json) | [Harbor · orthographic camera](examples/harbor.json) |
 | --- | --- |
@@ -30,6 +30,29 @@ The mount makes the current directory available as `/work`. Both paths are relat
 Keep the JSON and style reference in the project that owns them. To compare styles, reuse the same model PNG. To compare compositions, change the JSON and hold the style reference fixed.
 
 Rebuild after changing the renderer or dependency pins. Editing scene files requires no rebuild. On another machine, clone this repository and run the same build command to target its native architecture.
+
+## Paint the model
+
+The first image supplies the composition. The second supplies the palette, texture, line work and shading. Edit [paint.txt](examples/paint.txt) or use your own UTF-8 directions to refine the finish independently. The painter reads the saved PNG, so iterating on style never reruns the renderer.
+
+Try the included harbor model and coast style reference offline. This checks the inputs and prints the prompt and settings. It creates no output file.
+
+```sh
+docker run --rm --network none -v "${PWD}:/work:ro" ai-image-gen-pipeline paint examples/harbor.png examples/coast.png output/harbor-v1.png --rules examples/paint.txt --dry-run
+```
+
+For a live painting, set `OPENAI_API_KEY` in your host environment through your secret manager. Pass only its name to Docker. This command sends both images and the prompt to the [OpenAI image edits API](https://developers.openai.com/api/reference/resources/images/methods/edit) and incurs API charges. The painter sets `store: false` to disable saving the edit for follow-up requests.
+
+```sh
+docker run --rm -e OPENAI_API_KEY -v "${PWD}:/work" ai-image-gen-pipeline paint examples/harbor.png examples/coast.png output/harbor-v1.png --rules examples/paint.txt
+```
+
+- Supply a PNG model and a still PNG, JPEG or WebP style reference. The painter applies image orientation and strips metadata before upload.
+- `--rules` is optional. Changing the rules file or either image requires no rebuild.
+- The default engine is `gpt-image-2.6-flare` at medium quality. Use `--quality low` for drafts or try `--engine gpt-image-2.6-sunburst --quality high` for detail.
+- The painter requests a canvas near one megapixel with the closest practical aspect ratio. Supported model ratios range from 1:3 to 3:1. Check the requested dimensions with `--dry-run`. Generative edits can shift geometry, so compare the result with the model.
+- Use a new output name for each iteration. `--force` allows replacing an existing painting after a successful edit. Failed requests are never retried automatically.
+- The original two-path render command still works. You can also use `render scene.json output/model.png` after the image name.
 
 ## Start in 2D
 
@@ -98,4 +121,4 @@ Build the image first, then run the tests from the repository root. The read-onl
 docker run --rm -v "${PWD}:/work:ro" --entrypoint python ai-image-gen-pipeline -P -m unittest discover -s tests -v
 ```
 
-Tests include pixel comparisons against the example PNGs. Render drafts to the ignored `output/` directory.
+Painter tests simulate the API and never require a key. Renderer tests include pixel comparisons against the example PNGs. Render drafts to the ignored `output/` directory.

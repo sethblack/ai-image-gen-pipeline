@@ -20,5 +20,5 @@ COPY src/ ./src/
 
 WORKDIR /work
 USER 1000:1000
-ENTRYPOINT ["python", "-P", "-m", "src.render"]
+ENTRYPOINT ["python", "-P", "-m", "src"]
 CMD ["--help"]
